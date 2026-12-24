@@ -1,0 +1,14 @@
+global
+
+defaults
+    mode tcp
+    timeout connect 5s
+    timeout client 50s
+    timeout server 50s
+
+frontend sql_in
+    bind 0.0.0.0:3306
+    default_backend sql_out
+
+backend sql_out
+    server external_sql database.example.com:3306 socks4 outline-client:1080

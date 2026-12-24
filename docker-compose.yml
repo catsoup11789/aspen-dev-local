@@ -1,5 +1,12 @@
 networks:
   aspendev:
+    driver: bridge
+    driver_opts:
+      com.docker.network.driver.mtu: "1300"
+  # Shared network for a reverse proxy that runs in its own Compose project.
+  # Create it once with: docker network create edge
+  edge:
+    external: true
 
 volumes:
   solr:
@@ -29,14 +36,20 @@ services:
       dockerfile: Dockerfile.dev
     image: aspen-dev-local
     env_file: .env
+    restart: unless-stopped
     environment:
       - XDEBUG_ENABLE=${XDEBUG_ENABLE:-false}
       - XDEBUG_CLIENT_HOST=${XDEBUG_CLIENT_HOST:-host.docker.internal}
       - XDEBUG_CLIENT_PORT=${XDEBUG_CLIENT_PORT:-9003}
+      - all_proxy=socks5h://outline-client:1080
+      - http_proxy=socks5h://outline-client:1080
+      - https_proxy=socks5h://outline-client:1080
+      - no_proxy=localhost,127.0.0.1,apache,db,solr,adminer,caddy-proxy
+      - NO_PROXY=localhost,127.0.0.1,apache,db,solr,adminer,caddy-proxy
     networks:
       - aspendev
     tty: true
-    entrypoint: ["/dev-init.sh"]
+    entrypoint: ["bash", "-c", "if [ -f /etc/php/8.4/fpm/pool.d/www.conf ]; then echo 'clear_env = no' >> /etc/php/8.4/fpm/pool.d/www.conf; fi; exec /dev-init.sh"]
     volumes:
       - ${ASPEN_REPO_PATH}:/usr/local/aspen-discovery
       - ${ASPEN_HOME:-./sites}/${SITE_NAME}/conf:/usr/local/aspen-discovery/sites/${SITE_NAME}
@@ -55,10 +68,14 @@ services:
   apache:
     image: aspen-dev-local
     env_file: .env
-    ports:
-      - "${HTTP_PORT:-80}:80"
+    restart: unless-stopped
+    expose:
+      - "80"
     networks:
-      - aspendev
+      aspendev:
+      edge:
+        aliases:
+          - aspen-web
     volumes:
       - ${ASPEN_REPO_PATH}:/usr/local/aspen-discovery
       - ${ASPEN_HOME:-./sites}/${SITE_NAME}/conf:/usr/local/aspen-discovery/sites/${SITE_NAME}
@@ -77,10 +94,17 @@ services:
   cron:
     image: aspen-dev-local
     env_file: .env
+    restart: unless-stopped
     networks:
       aspendev:
         aliases:
           - ${SITE_NAME}
+    environment:
+      - all_proxy=socks5h://outline-client:1080
+      - http_proxy=socks5h://outline-client:1080
+      - https_proxy=socks5h://outline-client:1080
+      - no_proxy=localhost,127.0.0.1,apache,db,solr,adminer,caddy-proxy
+      - NO_PROXY=localhost,127.0.0.1,apache,db,solr,adminer,caddy-proxy
     tty: true
     volumes:
       - ${ASPEN_REPO_PATH}:/usr/local/aspen-discovery
@@ -105,6 +129,8 @@ services:
       - MARIADB_USER=${DATABASE_USER:-aspendev}
       - MARIADB_PASSWORD=${DATABASE_PASSWORD:-aspendev}
       - MARIADB_DATABASE=${DATABASE_NAME:-aspen}
+    ports:
+      - "${TAILSCALE_IP:-127.0.0.1}:3306:3306"
     volumes:
       - db-data:/var/lib/mysql
     networks:
@@ -125,10 +151,11 @@ services:
       dockerfile: docker/files/solr/Dockerfile
     image: aspen-solr-local
     env_file: .env
+    restart: unless-stopped
     environment:
       - SOLR_PORT=${SOLR_PORT:-8983}
     ports:
-      - "${SOLR_PORT:-8983}:${SOLR_PORT:-8983}"
+      - "127.0.0.1:${SOLR_PORT:-8983}:${SOLR_PORT:-8983}"
     volumes:
       - solr:/var/solr
     networks:
@@ -156,3 +183,30 @@ services:
         cp -r /opt/solr/server/solr/configsets/events/* events
         chown -R solr:solr /var/solr
         runuser -u solr -- solr-foreground
+
+  # ---------------------------------------------------------------------------
+  # Outline VPN Client
+  # ---------------------------------------------------------------------------
+  outline-client:
+    image: ghcr.io/shadowsocks/sslocal-rust:latest
+    container_name: outline-vpn-bridge
+    restart: unless-stopped
+    entrypoint: ["sslocal", "-b", "0.0.0.0:1080", "--server-url", "${SS_SERVER_URL}"]
+    ports:
+      - "127.0.0.1:1080:1080"
+    networks:
+      - aspendev
+
+  # ---------------------------------------------------------------------------
+  # Database Proxy Gateway
+  # ---------------------------------------------------------------------------
+  db-gateway:
+    image: haproxy:alpine
+    container_name: aspen-db-gateway
+    restart: unless-stopped
+    volumes:
+      - ./haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
+    networks:
+      - aspendev
+    depends_on:
+      - outline-client

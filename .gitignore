@@ -6,6 +6,7 @@ sites/*
 .env
 .env.local
 *.override.y*ml
+haproxy.cfg
 
 # Ignore folders from code editors
 .vscode

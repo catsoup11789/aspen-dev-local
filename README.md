@@ -121,8 +121,17 @@ docker compose exec backend bash
 
 | Service | Description            | Port variable | Default URL           |
 |---------|------------------------|---------------|-----------------------|
-| Aspen   | Main UI                | `HTTP_PORT`   | http://localhost      |
+| Aspen   | Main UI                | none          | Your reverse proxy    |
 | Solr    | Search admin dashboard | `SOLR_PORT`   | http://localhost:8983 |
+
+## Optional networking
+
+This setup expects a reverse proxy and an Outline (Shadowsocks) server:
+
+1. Create the shared network once: `docker network create edge`
+2. Connect your reverse proxy to the `edge` network and send traffic to `http://aspen-web:80`. Aspen doesn't publish a web port itself.
+3. Set `SS_SERVER_URL` in `.env` to your Outline access key. Aspen's outbound traffic goes through it.
+4. Copy `haproxy.cfg.example` to `haproxy.cfg` and set the external database address.
 
 ## Enabling Xdebug
 
